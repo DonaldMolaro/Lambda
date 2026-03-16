@@ -174,6 +174,9 @@ def build_catalog(raw_data: dict) -> dict:
     """
     catalog: dict[str, dict] = {}
 
+    if not isinstance(raw_data, dict):
+        raise ValueError("Expected response['data'] to be a dict")
+
     for type_name, entry in raw_data.items():
         it = entry.get("instance_type", {})
         specs = it.get("specs", {})
@@ -214,9 +217,17 @@ def build_catalog(raw_data: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def main():
-    client = LambdaCloudClient()
-    response = client.list_instance_types()
-    raw_data = response.get("data", {})
+    try:
+        client = LambdaCloudClient()
+        response = client.list_instance_types()
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    raw_data = response.get("data")
+    if raw_data is None:
+        print("Error: API response missing 'data' field", file=sys.stderr)
+        sys.exit(1)
 
     output = {"Lambda": build_catalog(raw_data)}
 

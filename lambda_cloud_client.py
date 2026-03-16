@@ -1,14 +1,14 @@
 """
 Lambda Cloud API Client
 =======================
-Base URL: https://cloud.lambdalabs.com/api/v1
-Docs:     https://cloud.lambdalabs.com/api/v1/docs
+Base URL: https://cloud.lambda.ai/api/v1
+Docs:     https://cloud.lambda.ai/api/v1/docs
 
 Authentication
 --------------
 HTTP Basic Auth: API key as username, empty password.
 
-    curl -u $LAMBDA_API_KEY: https://cloud.lambdalabs.com/api/v1/instances
+    curl -u "$LAMBDA_API_KEY:" https://cloud.lambda.ai/api/v1/instances
 
 Or as a Bearer token header:
 
@@ -25,15 +25,24 @@ import urllib.error
 import base64
 
 
-BASE_URL = "https://cloud.lambdalabs.com/api/v1"
+BASE_URL = "https://cloud.lambda.ai/api/v1"
 
 
 class LambdaAPIError(Exception):
-    def __init__(self, status_code: int, body: dict):
+    def __init__(self, status_code: int, body: dict, reason: str | None = None):
         self.status_code = status_code
         self.body = body
+        self.reason = reason
         error = body.get("error", {})
-        super().__init__(f"HTTP {status_code}: {error.get('code')} — {error.get('message')}")
+        code = error.get("code")
+        message = error.get("message")
+        if code or message:
+            detail = f"{code} — {message}"
+        elif reason:
+            detail = reason
+        else:
+            detail = "unknown error"
+        super().__init__(f"HTTP {status_code}: {detail}")
 
 
 class LambdaCloudClient:
@@ -46,8 +55,20 @@ class LambdaCloudClient:
         instances = client.list_instances()
     """
 
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = api_key or os.environ["LAMBDA_API_KEY"]
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        *,
+        timeout_seconds: float = 10.0,
+        user_agent: Optional[str] = None,
+    ):
+        if api_key is None:
+            api_key = os.environ.get("LAMBDA_API_KEY")
+        if not api_key:
+            raise ValueError("LAMBDA_API_KEY is not set")
+        self.api_key = api_key
+        self.timeout_seconds = timeout_seconds
+        self.user_agent = user_agent or "curl/7.79.1"
         # Basic auth: base64("api_key:")
         credentials = base64.b64encode(f"{self.api_key}:".encode()).decode()
         self._auth_header = f"Basic {credentials}"
@@ -67,18 +88,22 @@ class LambdaCloudClient:
                 "Authorization": self._auth_header,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                "User-Agent": self.user_agent,
             },
         )
         try:
-            with urllib.request.urlopen(req) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
                 return json.loads(resp.read())
         except urllib.error.HTTPError as exc:
             raw = exc.read()
             try:
                 body_json = json.loads(raw)
             except Exception:
-                body_json = {"error": {"code": "unknown", "message": raw.decode()}}
-            raise LambdaAPIError(exc.code, body_json) from exc
+                body_json = {"error": {"code": "unknown", "message": raw.decode(errors="replace")}}
+            raise LambdaAPIError(exc.code, body_json, reason=exc.reason) from exc
+        except urllib.error.URLError as exc:
+            body_json = {"error": {"code": "network_error", "message": str(exc.reason)}}
+            raise LambdaAPIError(0, body_json, reason=str(exc.reason)) from exc
 
     # ------------------------------------------------------------------
     # Instance Types
