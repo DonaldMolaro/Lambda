@@ -93,7 +93,8 @@ class LambdaCloudClient:
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
-                return json.loads(resp.read())
+                raw = resp.read()
+                return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as exc:
             raw = exc.read()
             try:
